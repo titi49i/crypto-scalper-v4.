@@ -1,0 +1,206 @@
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Crypto Scalper V4</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#0b1020;color:#e8eefc;font-family:Arial,sans-serif;padding:16px}
+h1{font-size:23px;color:#55d6a5}
+.sub{color:#9ba9c4;font-size:13px}
+.card{background:#151e32;border:1px solid #293650;border-radius:13px;padding:14px;margin:12px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.metric{font-size:22px;font-weight:bold;margin-top:6px}
+label{display:block;color:#aab8d0;font-size:13px;margin:8px 0}
+select,button{width:100%;padding:12px;border-radius:9px;border:1px solid #354461;background:#202c44;color:white;font-size:15px}
+button{background:#147d63;border:0;font-weight:bold;margin-top:10px}
+button.red{background:#a83d50}
+.green{color:#55d6a5}.redtxt{color:#ff7184}
+table{width:100%;font-size:12px;border-collapse:collapse}
+td,th{padding:8px 4px;border-bottom:1px solid #293650;text-align:left}
+.small{font-size:12px;color:#9ba9c4}
+#signal{font-size:23px;font-weight:bold}
+</style>
+</head>
+<body>
+<h1>⚡ CRYPTO SCALPER V4</h1>
+<div class="sub">Bot de scalping • Mode simulation • Données publiques</div>
+
+<div class="grid">
+ <div class="card"><div class="small">Capital virtuel</div><div class="metric" id="capital">5 000 USDT</div></div>
+ <div class="card"><div class="small">Résultat simulé</div><div class="metric" id="pnl">0.00 USDT</div></div>
+</div>
+
+<div class="card">
+ <label>Cryptomonnaie</label>
+ <select id="pair">
+ <option>BTCUSDT</option><option>ETHUSDT</option><option>SOLUSDT</option>
+ <option>BNBUSDT</option><option>XRPUSDT</option><option>ADAUSDT</option><option>DOGEUSDT</option>
+ </select>
+ <label>Unité de temps</label>
+ <select id="interval">
+ <option>1m</option><option selected>5m</option><option>15m</option><option>1h</option>
+ </select>
+ <button onclick="refresh()">Analyser le marché</button>
+</div>
+
+<div class="card">
+ <div class="small">Prix actuel</div><div class="metric" id="price">Chargement…</div>
+ <div class="small" id="updated">En attente des données</div>
+</div>
+
+<div class="card">
+ <div class="small">Signal de stratégie</div>
+ <div id="signal">ANALYSE…</div>
+ <p id="reason" class="small">Calcul des indicateurs en cours.</p>
+ <div class="grid">
+  <div><div class="small">RSI 14</div><div class="metric" id="rsi">--</div></div>
+  <div><div class="small">ATR 14</div><div class="metric" id="atr">--</div></div>
+  <div><div class="small">EMA 9</div><div class="metric" id="ema9">--</div></div>
+  <div><div class="small">EMA 21</div><div class="metric" id="ema21">--</div></div>
+ </div>
+</div>
+
+<div class="card">
+ <div class="small">Gestion du risque</div>
+ <p class="small">Risque par trade : 0,5 % • Perte journalière max : 2 %<br>Stop : 1,5 ATR • Objectif : 2R<br>Frais : 0,10 % par côté • Slippage : 0,05 % par côté</p>
+ <button onclick="openTrade()">Ouvrir une position virtuelle</button>
+ <button class="red" onclick="closeTrade()">Fermer la position</button>
+ <p id="position" class="small">Aucune position ouverte.</p>
+</div>
+
+<div class="card">
+ <b>Historique des simulations</b>
+ <table><thead><tr><th>Actif</th><th>Sens</th><th>Entrée</th><th>Résultat</th></tr></thead>
+ <tbody id="history"></tbody></table>
+ <button onclick="downloadCSV()">Exporter en CSV</button>
+ <button class="red" onclick="resetBot()">Réinitialiser la simulation</button>
+</div>
+<p class="small">Attention : simulation pédagogique, pas de transaction réelle. Les données proviennent de Binance public. L'analyse et le flux agrégé sont indicatifs, pas un véritable carnet d'ordres institutionnel. La page doit rester active pour actualiser les données.</p>
+
+<script>
+const $=id=>document.getElementById(id);
+let capital=5000,initial=5000,position=null,history=[];
+let candles=[],price=0,atr=0,signal="ATTENTE",tradeStream=null;
+
+function fmt(n){return Number(n).toLocaleString("fr-FR",{maximumFractionDigits:4})}
+function ema(a,p){
+ let k=2/(p+1),v=a[0];
+ for(let i=1;i<a.length;i++)v=a[i]*k+v*(1-k);
+ return v;
+}
+function rsi(a){
+ let gains=0,loss=0;
+ for(let i=a.length-14;i<a.length-1;i++){
+ let d=a[i]-a[i-1];if(d>0)gains+=d;else loss-=d;
+ }
+ if(loss===0)return 100;
+ return 100-100/(1+(gains/14)/(loss/14));
+}
+async function refresh(){
+ try{
+ const pair=$("pair").value,interval=$("interval").value;
+ const url=`https://api.binance.com/api/v3/klines?symbol=${pair}&interval=${interval}&limit=100`;
+ const res=await fetch(url);if(!res.ok)throw Error("Données indisponibles");
+ const data=await res.json();
+ candles=data.map(x=>({o:+x[1],h:+x[2],l:+x[3],c:+x[4],v:+x[5]}));
+ price=candles[candles.length-1].c;
+ const closes=candles.map(x=>x.c);
+ const e9=ema(closes.slice(-60),9),e21=ema(closes.slice(-80),21);
+ const rv=rsi(closes);
+ const trs=candles.slice(-15).map((x,i)=>{
+ const prev=candles[candles.length-16+i]?.c||x.c;
+ return Math.max(x.h-x.l,Math.abs(x.h-prev),Math.abs(x.l-prev));
+ });
+ atr=trs.reduce((a,b)=>a+b,0)/trs.length;
+ const avgVol=candles.slice(-21,-1).reduce((a,b)=>a+b.v,0)/20;
+ const relVol=candles[candles.length-1].v/avgVol;
+ $("price").textContent=fmt(price)+" USDT";
+ $("rsi").textContent=rv.toFixed(1);
+ $("atr").textContent=fmt(atr);
+ $("ema9").textContent=fmt(e9);
+ $("ema21").textContent=fmt(e21);
+ let why=[];
+ if(e9>e21 && rv>50 && rv<70 && relVol>1)signal="ACHAT";
+ else if(e9<e21 && rv<50 && rv>30 && relVol>1)signal="VENTE";
+ else signal="ATTENTE";
+ why.push(e9>e21?"EMA haussières":"EMA baissières");
+ why.push("RSI "+rv.toFixed(1));
+ why.push("Volume relatif "+relVol.toFixed(2)+"x");
+ $("signal").textContent=signal;
+ $("signal").className=signal==="ACHAT"?"green":signal==="VENTE"?"redtxt":"";
+ $("reason").textContent=why.join(" • ");
+ $("updated").textContent="Actualisé : "+new Date().toLocaleTimeString();
+ }catch(e){$("updated").textContent="Erreur réseau : "+e.message;}
+}
+function update(){
+ $("capital").textContent=fmt(capital)+" USDT";
+ $("pnl").textContent=fmt(capital-initial)+" USDT";
+ $("pnl").className="metric "+(capital>=initial?"green":"redtxt");
+ $("position").textContent=position?
+ `${position.side} ${position.pair} • Entrée ${fmt(position.entry)} • Stop ${fmt(position.stop)} • Objectif ${fmt(position.target)}`
+ :"Aucune position ouverte.";
+ $("history").innerHTML=history.slice(-15).reverse().map(t=>
+ `<tr><td>${t.pair}</td><td>${t.side}</td><td>${fmt(t.entry)}</td><td>${fmt(t.pnl)}</td></tr>`).join("");
+}
+function openTrade(){
+ if(position)return alert("Une position est déjà ouverte.");
+ if(!price||!atr)return alert("Attends l'analyse du marché.");
+ if(signal==="ATTENTE")return alert("Pas de signal clair pour le moment.");
+ if(capital<=0)return alert("Capital épuisé.");
+ const risk=capital*0.005;
+ const distance=atr*1.5;
+ const qty=risk/distance;
+ const side=signal==="ACHAT"?"LONG":"SHORT";
+ const entry=price;
+ const fee=entry*qty*0.0015;
+ position={pair:$("pair").value,side,entry,qty,
+ stop:side==="LONG"?entry-distance:entry+distance,
+ target:side==="LONG"?entry+distance*2:entry-distance*2,
+ fee};
+ update();
+}
+function closeTrade(){
+ if(!position)return alert("Aucune position ouverte.");
+ finish(price,"Fermeture manuelle");
+}
+function finish(exit,why){
+ const p=position;if(!p)return;
+ const direction=p.side==="LONG"?1:-1;
+ const gross=(exit-p.entry)*p.qty*direction;
+ const costs=(p.entry+exit)*p.qty*0.0015;
+ const pnl=gross-costs;
+ capital+=pnl;
+ history.push({pair:p.pair,side:p.side,entry:p.entry,exit,pnl,why});
+ position=null;update();
+}
+function checkPosition(){
+ if(!position||!price)return;
+ if(position.side==="LONG"){
+ if(price<=position.stop)finish(position.stop,"Stop");
+ else if(price>=position.target)finish(position.target,"Objectif");
+ }else{
+ if(price>=position.stop)finish(position.stop,"Stop");
+ else if(price<=position.target)finish(position.target,"Objectif");
+ }
+}
+function downloadCSV(){
+ const rows=["Actif,Sens,Entrée,Sortie,Résultat"];
+ history.forEach(t=>rows.push([t.pair,t.side,t.entry,t.exit,t.pnl].join(",")));
+ const blob=new Blob([rows.join("\n")],{type:"text/csv"});
+ const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+ a.download="historique-crypto-scalper.csv";a.click();
+}
+function resetBot(){
+ if(!confirm("Effacer la simulation et l'historique ?"))return;
+ capital=initial;position=null;history=[];update();
+}
+$("pair").addEventListener("change",refresh);
+$("interval").addEventListener("change",refresh);
+setInterval(async()=>{await refresh();checkPosition()},15000);
+refresh();update();
+</script>
+</body>
+</html>
