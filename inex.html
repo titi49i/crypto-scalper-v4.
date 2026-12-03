@@ -1,0 +1,264 @@
+
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Crypto Scalper V4 Auto</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:15px;background:#0b1020;color:#e8eefc;font-family:Arial}
+h1{color:#55d6a5;font-size:23px}
+.card{background:#151e32;border:1px solid #293650;border-radius:13px;padding:14px;margin:12px 0}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.metric{font-size:21px;font-weight:bold;margin-top:7px;overflow-wrap:anywhere}
+.small{font-size:12px;color:#9ba9c4}
+label{display:block;margin:10px 0 5px;color:#aab8d0}
+select,button{width:100%;padding:12px;border-radius:9px;border:1px solid #354461;background:#202c44;color:white;font-size:15px}
+button{background:#147d63;border:0;font-weight:bold;margin-top:10px}
+button.red{background:#a83d50}
+.green{color:#55d6a5}.redtxt{color:#ff7184}
+table{width:100%;font-size:12px;border-collapse:collapse}
+td,th{padding:8px 3px;border-bottom:1px solid #293650;text-align:left}
+#signal{font-size:23px;font-weight:bold}
+.auto{padding:14px;border:1px solid #3b536d;border-radius:12px;background:#1a2940}
+</style>
+</head>
+<body>
+<h1>⚡ CRYPTO SCALPER V4</h1>
+<div class="small">AUTO TRADING • PAPER TRADING • Binance public data</div>
+
+<div class="grid">
+<div class="card"><div class="small">Capital virtuel</div><div class="metric" id="capital">5000 USDT</div></div>
+<div class="card"><div class="small">Résultat net</div><div class="metric" id="pnl">0 USDT</div></div>
+</div>
+
+<div class="card">
+<label>Cryptomonnaie</label>
+<select id="pair">
+<option>BTCUSDT</option><option>ETHUSDT</option><option>SOLUSDT</option>
+<option>BNBUSDT</option><option>XRPUSDT</option><option>ADAUSDT</option><option>DOGEUSDT</option>
+</select>
+<label>Unité de temps</label>
+<select id="interval">
+<option>1m</option><option selected>5m</option><option>15m</option><option>1h</option>
+</select>
+<button onclick="refresh()">Analyser maintenant</button>
+</div>
+
+<div class="card">
+<div class="small">Prix du marché</div>
+<div class="metric" id="price">Chargement…</div>
+<div class="small" id="updated">Connexion…</div>
+</div>
+
+<div class="card">
+<div class="small">Signal de stratégie</div>
+<div id="signal">ANALYSE…</div>
+<p class="small" id="reason">Calcul des indicateurs</p>
+<div class="grid">
+<div><div class="small">RSI 14</div><div class="metric" id="rsi">--</div></div>
+<div><div class="small">ATR 14</div><div class="metric" id="atr">--</div></div>
+<div><div class="small">EMA 9</div><div class="metric" id="ema9">--</div></div>
+<div><div class="small">EMA 21</div><div class="metric" id="ema21">--</div></div>
+</div>
+</div>
+
+<div class="card auto">
+<h3>🤖 PILOTAGE AUTOMATIQUE</h3>
+<div id="autoStatus" class="metric redtxt">AUTO OFF</div>
+<p class="small">Quand AUTO est activé, le bot ouvre et ferme seul des positions virtuelles selon ses signaux.</p>
+<button id="autoButton" onclick="toggleAuto()">ACTIVER AUTO TRADING</button>
+</div>
+
+<div class="card">
+<h3>Position virtuelle</h3>
+<div id="position" class="small">Aucune position ouverte.</div>
+<button class="red" onclick="manualClose()">Fermer la position</button>
+</div>
+
+<div class="card">
+<h3>Gestion du risque</h3>
+<p class="small">Risque par trade : 0,5 % de l'équité au début du trade.<br>
+Perte journalière maximale : 2 % de l'équité au début de la journée.<br>
+Stop : 1,5 ATR • Objectif : 2R.<br>
+Frais : 0,10 % par côté • Slippage : 0,05 % par côté.</p>
+<div class="small" id="daily">Perte journalière : 0 %</div>
+</div>
+
+<div class="card">
+<h3>Historique des trades</h3>
+<table><thead><tr><th>Actif</th><th>Sens</th><th>Entrée</th><th>Sortie</th><th>P/L</th></tr></thead>
+<tbody id="history"></tbody></table>
+<button onclick="downloadCSV()">Exporter CSV</button>
+<button class="red" onclick="resetBot()">Réinitialiser la simulation</button>
+</div>
+
+<p class="small">Simulation uniquement. Aucun ordre réel. Données publiques Binance. L'analyse est indicative. La page doit rester ouverte et active pour fonctionner ; le navigateur peut suspendre le bot en arrière-plan.</p>
+
+<script>
+const $=id=>document.getElementById(id);
+const INITIAL=5000, FEE=.001, SLIPPAGE=.0005;
+let capital=INITIAL, position=null, history=[];
+let price=0,atr=0,signal="ATTENTE",auto=false;
+let dayKey=new Date().toLocaleDateString("en-CA");
+let dayStart=INITIAL, busy=false, lastCandle=0;
+
+function save(){
+ try{localStorage.setItem("cs4auto",JSON.stringify({
+ capital,history,dayKey,dayStart
+ }));}catch(e){}
+}
+function load(){
+ try{
+ const s=JSON.parse(localStorage.getItem("cs4auto")||"null");
+ if(s){capital=s.capital??INITIAL;history=s.history||[];
+ dayKey=s.dayKey||dayKey;dayStart=s.dayStart??capital;}
+ }catch(e){}
+}
+function fmt(n){return Number(n).toLocaleString("fr-FR",{maximumFractionDigits:4});}
+function ema(a,p){
+ let k=2/(p+1),v=a[0];
+ for(let i=1;i<a.length;i++)v=a[i]*k+v*(1-k);
+ return v;
+}
+function calcRSI(a){
+ let gain=0,loss=0;
+ for(let i=a.length-14;i<a.length;i++){
+ let d=a[i]-a[i-1];
+ if(d>0)gain+=d;else loss-=d;
+ }
+ if(loss===0)return 100;
+ return 100-100/(1+gain/loss);
+}
+function calcATR(c){
+ let total=0;
+ for(let i=c.length-14;i<c.length;i++){
+ let prev=c[i-1].c;
+ total+=Math.max(c[i].h-c[i].l,Math.abs(c[i].h-prev),Math.abs(c[i].l-prev));
+ }
+ return total/14;
+}
+function newDay(){
+ const d=new Date().toLocaleDateString("en-CA");
+ if(d!==dayKey){dayKey=d;dayStart=capital;save();}
+}
+function dailyLoss(){
+ return Math.max(0,(dayStart-capital)/dayStart);
+}
+function render(){
+ $("capital").textContent=fmt(capital)+" USDT";
+ $("pnl").textContent=fmt(capital-INITIAL)+" USDT";
+ $("pnl").className="metric "+(capital>=INITIAL?"green":"redtxt");
+ $("autoStatus").textContent=auto?"AUTO ON":"AUTO OFF";
+ $("autoStatus").className="metric "+(auto?"green":"redtxt");
+ $("autoButton").textContent=auto?"DÉSACTIVER AUTO TRADING":"ACTIVER AUTO TRADING";
+ $("position").textContent=position?
+ `${position.side} ${position.pair} | Entrée ${fmt(position.entry)} | Stop ${fmt(position.stop)} | Objectif ${fmt(position.target)} | Quantité ${fmt(position.qty)}`
+ :"Aucune position ouverte.";
+ $("daily").textContent="Perte journalière : "+(dailyLoss()*100).toFixed(2)+" % / 2 %";
+ $("history").innerHTML=history.slice(-30).reverse().map(t=>
+ `<tr><td>${t.pair}</td><td>${t.side}</td><td>${fmt(t.entry)}</td><td>${fmt(t.exit)}</td><td>${fmt(t.pnl)}</td></tr>`
+ ).join("");
+}
+function toggleAuto(){
+ auto=!auto;
+ render();
+}
+async function refresh(){
+ if(busy)return;
+ busy=true;
+ try{
+ const pair=$("pair").value,interval=$("interval").value;
+ const url="https://api.binance.com/api/v3/klines?symbol="+pair+"&interval="+interval+"&limit=100";
+ const r=await fetch(url);
+ if(!r.ok)throw Error("API Binance indisponible");
+ const data=await r.json();
+ const c=data.map(x=>({time:x[0],o:+x[1],h:+x[2],l:+x[3],c:+x[4],v:+x[5]}));
+ const closes=c.map(x=>x.c);
+ price=closes[closes.length-1];
+ const e9=ema(closes.slice(-60),9),e21=ema(closes.slice(-80),21);
+ const rv=calcRSI(closes);
+ atr=calcATR(c);
+ const avgVol=c.slice(-21,-1).reduce((s,x)=>s+x.v,0)/20;
+ const relVol=c[c.length-1].v/avgVol;
+ $("price").textContent=fmt(price)+" USDT";
+ $("rsi").textContent=rv.toFixed(1);
+ $("atr").textContent=fmt(atr);
+ $("ema9").textContent=fmt(e9);
+ $("ema21").textContent=fmt(e21);
+ if(e9>e21 && rv>50 && rv<70 && relVol>1)signal="ACHAT";
+ else if(e9<e21 && rv<50 && rv>30 && relVol>1)signal="VENTE";
+ else signal="ATTENTE";
+ $("signal").textContent=signal;
+ $("signal").className=signal==="ACHAT"?"green":signal==="VENTE"?"redtxt":"";
+ $("reason").textContent=(e9>e21?"EMA haussières":"EMA baissières")+" • RSI "+rv.toFixed(1)+" • Volume "+relVol.toFixed(2)+"x";
+ $("updated").textContent="Actualisé "+new Date().toLocaleTimeString();
+ newDay();
+ checkPosition();
+ // Une seule entrée par nouvelle bougie : évite de répéter un même signal.
+ const candleTime=c[c.length-1].time;
+ if(auto && !position && signal!=="ATTENTE" && candleTime!==lastCandle){
+ lastCandle=candleTime;
+ openTrade(signal,pair);
+ }
+ }catch(e){
+ $("updated").textContent="Erreur : "+e.message;
+ }finally{busy=false;render();}
+}
+function openTrade(sig,pair){
+ if(position||dailyLoss()>=.02||capital<=0||!atr||!price)return;
+ const risk=capital*.005;
+ const distance=atr*1.5;
+ const qty=risk/distance;
+ if(!Number.isFinite(qty)||qty<=0)return;
+ const side=sig==="ACHAT"?"LONG":"SHORT";
+ const entry=price*(side==="LONG"?1+SLIPPAGE:1-SLIPPAGE);
+ const stop=side==="LONG"?entry-distance:entry+distance;
+ const target=side==="LONG"?entry+2*distance:entry-2*distance;
+ position={pair,side,entry,qty,stop,target};
+ save();render();
+}
+function finish(exit,reason){
+ if(!position)return;
+ const p=position;
+ const actualExit=exit*(p.side==="LONG"?1-SLIPPAGE:1+SLIPPAGE);
+ const direction=p.side==="LONG"?1:-1;
+ const gross=(actualExit-p.entry)*p.qty*direction;
+ const costs=(p.entry+actualExit)*p.qty*FEE;
+ const pnl=gross-costs;
+ capital+=pnl;
+ history.push({pair:p.pair,side:p.side,entry:p.entry,exit:actualExit,pnl,reason,time:new Date().toISOString()});
+ position=null;save();render();
+}
+function checkPosition(){
+ if(!position||!price)return;
+ if(position.side==="LONG"){
+ if(price<=position.stop)finish(position.stop,"Stop");
+ else if(price>=position.target)finish(position.target,"Objectif");
+ }else{
+ if(price>=position.stop)finish(position.stop,"Stop");
+ else if(price<=position.target)finish(position.target,"Objectif");
+ }
+ if(dailyLoss()>=.02)auto=false;
+}
+function manualClose(){if(position)finish(price,"Fermeture manuelle");}
+function downloadCSV(){
+ const rows=["Actif,Sens,Entree,Sortie,Resultat,Raison,Date"];
+ history.forEach(t=>rows.push([t.pair,t.side,t.entry,t.exit,t.pnl,t.reason,t.time].join(",")));
+ const blob=new Blob([rows.join("\n")],{type:"text/csv"});
+ const a=document.createElement("a");a.href=URL.createObjectURL(blob);
+ a.download="crypto-scalper-historique.csv";a.click();
+ URL.revokeObjectURL(a.href);
+}
+function resetBot(){
+ if(!confirm("Effacer capital et historique ?"))return;
+ auto=false;capital=INITIAL;position=null;history=[];
+ dayKey=new Date().toLocaleDateString("en-CA");dayStart=INITIAL;
+ save();render();
+}
+load();render();refresh();
+setInterval(refresh,15000);
+</script>
+</body>
+</html>
